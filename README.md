@@ -1,0 +1,150 @@
+# Mean-CVaR Stochastic Portfolio Optimization
+
+This project rebalances a portfolio of 10 large-cap S&P 500 stocks by solving a **mean-CVaR stochastic program with transaction costs**. A Gaussian mixture model fitted to historical daily returns generates the return scenarios. The problem is solved as a linear program (deterministic equivalent, Rockafellar–Uryasev formulation). The stochastic solution is then compared with the deterministic expected-value solution, both in sample and out of sample.
+
+## Project goal
+
+Start from an initial portfolio $w_0$ worth $W_0$ and choose the new holdings $w \ge 0$ (no short selling). Each traded amount $u \ge |w - w_0|$ pays a proportional transaction cost $c$. The loss over the next period is
+
+```math
+L(w, u, r) = c^\top u - r^\top w
+```
+
+and the portfolio is chosen by solving
+
+```math
+\min_{w,\,u}\; (1-\lambda)\,\mathbb{E}\big[L(w,u,r)\big] + \lambda\,\mathrm{CVaR}_\alpha\big(L(w,u,r)\big)
+\quad \text{s.t.} \quad \mathbf{1}^\top w + c^\top u = W_0,\quad u \ge |w - w_0|,\quad w \ge 0
+```
+
+where $\lambda \in (0,1)$ sets how much weight goes on tail risk versus expected loss. With $S$ equally likely scenarios, CVaR is linearised using the Rockafellar–Uryasev variables $\eta$ (the VaR threshold) and $y_s \ge L_s - \eta$. The resulting LP is solved with HiGHS through `scipy.optimize.linprog`.
+
+The pipeline:
+
+1. **Data.** Daily adjusted closing prices from Yahoo Finance for AAPL, MSFT, AMZN, JPM, JNJ, XOM, PG, KO, CAT and NEE (2016–2025). The prices are converted to simple returns and split chronologically: the first 80% is the training set and the last 20% is the test set.
+2. **Scenario generation.** Gaussian mixtures with $K = 1, \dots, 8$ full-covariance components are fitted to the training returns by EM. The model with the lowest BIC is used to sample $S$ return scenarios.
+3. **Optimisation.**
+   - **Recourse problem (RP):** the stochastic program above.
+   - **Expected value problem (EV):** the same problem with returns replaced by their mean.
+   - **Wait-and-see problem (WS):** one problem per scenario, solved with perfect information.
+4. **Evaluation.**
+   - In-sample comparison of RP and EV, including EEV, the value of the stochastic solution (VSS = EEV − z_RP) and the expected value of perfect information (EVPI = z_RP − z_WS).
+   - Out-of-sample mean return, variance, VaR and CVaR on the test set.
+   - The mean-CVaR efficient frontier for 50 values of $\lambda \in [0.001, 0.999]$.
+
+## Repository structure
+
+```
+.
+├── data/
+│   ├── preproc.py        # downloads prices from Yahoo Finance and builds the datasets
+│   ├── R_train.csv       # daily returns, 2016-01-05 → 2023-12-28 (2,010 days)
+│   └── R_test.csv        # daily returns, 2023-12-29 → 2025-12-31 (503 days)
+├── src/
+│   ├── main.py           # entry point: runs the whole pipeline
+│   ├── GMM.py            # Gaussian mixture fitting (EM + BIC) and scenario sampling
+│   ├── optim.py          # LPs: recourse problem, EV / WS single-scenario problems, EEV
+│   ├── measures.py       # empirical VaR / CVaR and portfolio metrics (in and out of sample)
+│   └── frontier.py       # mean-CVaR efficient frontier and its plot
+├── results/
+│   └── efficient_frontier.png
+└── requirements.txt
+```
+
+## Setup
+
+Requires **Python 3.12 or newer** (the pinned NumPy and SciPy versions need it).
+
+```bash
+git clone https://github.com/pietroanedda/Mean-CVaR-stochastic-portfolio-opt.git
+cd Mean-CVaR-stochastic-portfolio-opt
+
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+## Main commands
+
+**Run the full pipeline.** This uses the CSV files already in `data/`:
+
+```bash
+python src/main.py
+```
+
+It prints the portfolios, the in-sample RP vs EV comparison, the VSS / EVPI summary and the out-of-sample metrics. It also saves the efficient frontier to `results/efficient_frontier.png`. The run takes a few seconds.
+
+**Rebuild the datasets from Yahoo Finance (optional).** This needs an internet connection and overwrites `data/R_train.csv` and `data/R_test.csv`:
+
+```bash
+python data/preproc.py
+```
+
+The tickers, the date range and the test-set share are constants at the top of `data/preproc.py`. Yahoo Finance occasionally revises adjusted prices, so a fresh download can give slightly different numbers.
+
+**Change the parameters.** Edit the `main(...)` call at the bottom of `src/main.py`, or call `main()` directly:
+
+```bash
+cd src
+python -c "from main import main, DATA_DIR; main(DATA_DIR / 'R_train.csv', DATA_DIR / 'R_test.csv', alpha=0.99, lam=0.3)"
+```
+
+| Parameter         | Default       | Meaning                                                             |
+|-------------------|---------------|---------------------------------------------------------------------|
+| `alpha`           | `0.95`        | CVaR confidence level                                               |
+| `lam`             | `0.5`         | weight of the CVaR in the objective ($\lambda$)                     |
+| `S`               | `2000`        | number of simulated scenarios                                       |
+| `c`               | `0.001`       | proportional transaction cost (0.1%), scalar or one value per asset |
+| `W0`              | `1.0`         | initial wealth (budget)                                             |
+| `w0`              | equal weights | initial portfolio in monetary amounts (must sum to `W0`)            |
+| `K_max`           | `8`           | largest number of mixture components tried                          |
+| `covariance_type` | `"full"`      | covariance type of the Gaussian mixture                             |
+| `seed`            | `0`           | random seed for mixture fitting and scenario sampling              |
+| `n_lambda`        | `50`          | number of $\lambda$ values on the efficient frontier                |
+
+You can use your own data. The two CSV files need one column per asset, with the same assets in both files, and simple returns in decimal form (0.01 = 1%). Non-numeric columns such as dates are ignored.
+
+## Results
+
+The figures below come from running `python src/main.py` on the committed data with the default parameters: α = 0.95, λ = 0.5, S = 2,000, c = 0.1%, W0 = 1 and an equal-weight starting portfolio. All figures refer to a **one-day horizon** and are expressed as a share of W0.
+
+**Scenarios.** BIC selects a mixture with **4 components**.
+
+**Portfolios.** The EV solution keeps the starting equal-weight portfolio unchanged. Over one day, the differences in expected return between assets are smaller than the 0.1% transaction cost, so no trade pays for itself. The RP solution instead reallocates about 41% of W0 (total traded volume ≈ 83% of W0) toward defensive names:
+
+| JNJ | PG  | KO  | NEE | AMZN | CAT | XOM, AAPL, MSFT, JPM |
+|-----|-----|-----|-----|------|-----|----------------------|
+| 36% | 25% | 10% | 10% | 9%   | 9%  | ≈ 0%                 |
+
+**In sample (2,000 simulated scenarios).**
+
+|    | Expected net return | Std. dev. | VaR 95% | CVaR 95% | Objective     |
+|----|--------------------:|----------:|--------:|---------:|--------------:|
+| RP | −0.025%             | 0.91%     | 1.48%   | 2.21%    | 1.116% (z_RP) |
+| EV | +0.061%             | 1.05%     | 1.61%   | 2.56%    | 1.250% (EEV)  |
+
+| z_RP    | z_EV     | z_WS     | EEV     | VSS     | EVPI    |
+|---------|----------|----------|---------|---------|---------|
+| 0.01116 | −0.00061 | −0.01722 | 0.01250 | 0.00134 | 0.02838 |
+
+The VSS is positive. Using the stochastic solution instead of the EV solution lowers the expected objective by about 11%, mainly by cutting CVaR from 2.56% to 2.21% of W0. The EVPI is much larger, as expected for daily stock returns: knowing tomorrow's returns would be worth far more than modelling their distribution. The theoretical ordering z_WS ≤ z_EV ≤ z_RP ≤ EEV holds, and `main.py` checks it at every run.
+
+**Out of sample (test set, 503 days).**
+
+|    | Mean net return | Std. dev. | VaR 95% | CVaR 95% | Objective |
+|----|----------------:|----------:|--------:|---------:|----------:|
+| RP | −0.017%         | 0.75%     | 1.11%   | 1.68%    | 0.848%    |
+| EV | +0.083%         | 0.79%     | 1.10%   | 1.83%    | 0.876%    |
+
+The risk reduction carries over to unseen data. The RP portfolio has about 8% lower CVaR, lower volatility and a better combined objective than the EV portfolio. The EV portfolio keeps a higher mean return and a marginally lower VaR. The RP's negative mean return is due to the one-off rebalancing cost (≈ 0.083% of W0) being charged against a single day: before costs, its mean daily return is about +0.066%.
+
+**Efficient frontier.**
+
+![Mean-CVaR efficient frontier](results/efficient_frontier.png)
+
+As λ goes from 0.001 to 0.999:
+
+- CVaR falls from about 2.56% to 2.20% of W0.
+- Expected net return falls from about +0.061% to −0.039%.
+- About 80% of the CVaR reduction is already reached at λ ≈ 0.2.
+- At λ = 0.001 the optimal portfolio is the starting one, with no trades.
