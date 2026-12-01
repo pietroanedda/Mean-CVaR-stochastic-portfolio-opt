@@ -3,6 +3,7 @@ Empirical risk measures of a fixed portfolio on a set of return scenarios.
 """
 
 import numpy as np
+import pandas as pd
 
 
 def empirical_var_cvar(losses, alpha):
@@ -59,3 +60,58 @@ def portfolio_metrics(w, u, R, c, alpha, lam, W0=None):
         "CVaR": cvar,
         "objective": (1 - lam) * mean + lam * cvar,
     }
+
+
+def out_of_sample_metrics(w, u, R_test, c, alpha, lam, W0=None):
+    """Realized out-of-sample performance of an already chosen portfolio (w, u) on R_test.
+
+      1. realized losses   L_t = c'u - r_t'w,  t = 1, ..., T_test
+         realized returns  R_p,t = -L_t / W0   (net of transaction costs)
+      2. mean loss    L_bar = (1/T_test) sum_t L_t,  and mean return  (1/T_test) sum_t R_p,t
+      3. VaR and CVaR at level alpha of the empirical distribution of {L_1, ..., L_T_test}
+
+    The summary has the same keys as portfolio_metrics, so in-sample and out-of-sample
+    tables can be compared side by side:
+      expected_return  mean realized return
+      variance         variance of the realized returns (ddof = 0)
+      mean_loss        L_bar
+      VaR, CVaR        realized VaR and CVaR of the test losses
+      objective        (1 - lam) * L_bar + lam * CVaR
+
+    Returns (summary dict, DataFrame with the realized loss and return of each
+    observation). If R_test is a DataFrame its index (e.g. the dates) is kept.
+    The columns of R_test must be in the same asset order as w.
+    """
+    w, u, c = (
+        np.asarray(w, dtype=float),
+        np.asarray(u, dtype=float),
+        np.asarray(c, dtype=float),
+    )
+    W0 = w.sum() + c @ u if W0 is None else W0
+    index = R_test.index if isinstance(R_test, pd.DataFrame) else None
+    R = np.asarray(R_test, dtype=float)
+    if R.ndim != 2 or R.shape[1] != w.size:
+        raise ValueError(f"R_test must have {w.size} columns, one per asset")
+
+    # 1. realized losses and returns, one per test observation
+    losses = c @ u - R @ w
+    returns = -losses / W0
+
+    # 2. averages over the T_test observations
+    mean_loss = losses.mean()
+    mean_return = returns.mean()
+
+    # 3. VaR and CVaR of the empirical distribution of the realized losses
+    var, cvar = empirical_var_cvar(losses, alpha)
+
+    summary = {
+        "expected_return": mean_return,
+        "variance": returns.var(),
+        "mean_loss": mean_loss,
+        "VaR": var,
+        "CVaR": cvar,
+        "objective": (1 - lam) * mean_loss + lam * cvar,
+    }
+    realized = pd.DataFrame({"loss": losses, "return": returns}, index=index)
+
+    return summary, realized
