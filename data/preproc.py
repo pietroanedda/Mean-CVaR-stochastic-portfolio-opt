@@ -5,13 +5,14 @@ Builds the datasets R_train and R_test used by main.py.
   2. simple pre-processing of the prices
   3. simple returns  r_t = P_t / P_{t-1} - 1
   4. chronological split into a training and a test set
-  5. saves R_train.csv and R_test.csv in the folder containing the Python files
+  5. saves R_train.csv and R_test.csv in the folder data/, sibling of the folder
+     containing this file (created if missing)
 
 Requirements: pandas, yfinance  (pip install yfinance)
 
 Usage:
     python download_data.py
-    python main.py R_train.csv R_test.csv
+    python main.py
 """
 
 from pathlib import Path
@@ -24,6 +25,7 @@ TICKERS = ["AAPL", "MSFT", "AMZN", "JPM", "JNJ", "XOM", "PG", "KO", "CAT", "NEE"
 START = "2016-01-01"
 END = "2026-01-01"  # exclusive, as in yfinance
 TEST_SIZE = 0.2  # last 20% of the observations go to the test set
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 
 def download_prices(tickers, start, end, adjusted=True):
@@ -42,7 +44,6 @@ def download_prices(tickers, start, end, adjusted=True):
     prices = data["Close"]
     if isinstance(prices, pd.Series):  # older yfinance, single ticker
         prices = prices.to_frame(name=tickers[0])
-
     return prices[[t for t in tickers if t in prices.columns]]
 
 
@@ -74,7 +75,6 @@ def preprocess_prices(prices, max_missing=0.05, ffill_limit=5):
     prices = prices.dropna()
     if len(prices) < n_before:
         print(f"Dropped {n_before - len(prices)} dates with missing prices")
-
     return prices
 
 
@@ -108,14 +108,15 @@ def build_datasets(
     end=END,
     test_size=TEST_SIZE,
     split_date=None,
-    out_dir=None,
+    out_dir=DATA_DIR,
 ):
     """Download, clean, compute returns, split and save R_train.csv and R_test.csv."""
     prices = preprocess_prices(download_prices(tickers, start, end))
     returns = compute_returns(prices)
     R_train, R_test = train_test_split(returns, test_size, split_date)
 
-    out_dir = Path(__file__).resolve().parent if out_dir is None else Path(out_dir)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     R_train.to_csv(out_dir / "R_train.csv", index_label="date")
     R_test.to_csv(out_dir / "R_test.csv", index_label="date")
 

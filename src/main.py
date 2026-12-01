@@ -2,14 +2,18 @@
 Entry point: runs the whole procedure of "Portfolio optimization with stochastic
 programming" on a training and a test set of returns.
 
-    python main.py R_train.csv R_test.csv --alpha 0.95 --lam 0.5 --S 2000 --c 0.001
+Folder layout (data/ and results/ are siblings of the folder containing this file):
+
+    project/
+    ├── <code folder>/   main.py and the other modules
+    ├── data/            R_train.csv, R_test.csv   (written by download_data.py)
+    └── results/         efficient_frontier.png    (created if missing)
+
+    python main.py
 
 Both CSV files must have one column per asset (the same assets in both) containing
 simple returns in decimal form (0.01 = 1%). Non-numeric columns (e.g. dates) are ignored.
-
-From Python:
-    from main import main
-    out = main("R_train.csv", "R_test.csv", alpha=0.95, lam=0.5)
+The parameters (alpha, lam, S, c, ...) are set in the call at the bottom of this file.
 
 Modules:
   scenarios.py      fit_gmm, sample_scenarios
@@ -19,7 +23,6 @@ Modules:
   frontier.py       efficient_frontier, plot_efficient_frontier
 """
 
-import argparse
 import warnings
 from pathlib import Path
 
@@ -30,6 +33,10 @@ import frontier
 import optim
 import measures
 import GMM
+
+ROOT = Path(__file__).resolve().parent.parent  # parent of the folder containing main.py
+DATA_DIR = ROOT / "data"
+RESULTS_DIR = ROOT / "results"
 
 
 def main(
@@ -45,6 +52,7 @@ def main(
     covariance_type="full",
     seed=0,
     n_lambda=50,
+    results_dir=RESULTS_DIR,
     verbose=True,
 ):
     """Generate the scenarios from R_train, solve the problems and produce:
@@ -55,7 +63,7 @@ def main(
       2. out of sample (R_test): realized return, variance, VaR and CVaR of the
          RP and EV portfolios;
       3. the efficient frontier for lambda in [0.001, 0.999], saved as
-         efficient_frontier.png in the folder containing the Python files.
+         efficient_frontier.png in results_dir (created if it does not exist).
 
     Returns a dict with all the tables, the solutions and the figure.
     """
@@ -143,10 +151,10 @@ def main(
         }
     ).T[cols]
 
-    # --- 3. Efficient frontier, saved in results/ -----------------
-    frontier_path = (
-        Path(__file__).resolve().parent.parent / "results" / "efficient_frontier.png"
-    )
+    # --- 3. Efficient frontier, saved in results_dir ---------------------------
+    results_dir = Path(results_dir)
+    results_dir.mkdir(parents=True, exist_ok=True)
+    frontier_path = results_dir / "efficient_frontier.png"
     fig, _, frontier_table = frontier.plot_efficient_frontier(
         R_tilde, c, W0, w0, alpha, n_lambda=n_lambda, path=frontier_path
     )
@@ -191,58 +199,12 @@ def main(
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    ap.add_argument("train_csv", help="CSV with the training returns R_train")
-    ap.add_argument("test_csv", help="CSV with the test returns R_test")
-    ap.add_argument("--alpha", type=float, default=0.95, help="CVaR confidence level")
-    ap.add_argument(
-        "--lam", type=float, default=0.5, help="weight of the CVaR in the scalarization"
-    )
-    ap.add_argument("--S", type=int, default=2000, help="number of simulated scenarios")
-    ap.add_argument(
-        "--c", type=float, default=0.001, help="proportional transaction cost"
-    )
-    ap.add_argument(
-        "--W0", type=float, default=1.0, help="value of the initial portfolio"
-    )
-    ap.add_argument(
-        "--w0",
-        type=str,
-        default=None,
-        help="initial amounts, comma separated (default: equally weighted)",
-    )
-    ap.add_argument(
-        "--Kmax", type=int, default=8, help="maximum number of GMM components"
-    )
-    ap.add_argument(
-        "--cov", default="full", choices=["full", "tied", "diag", "spherical"]
-    )
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument(
-        "--n-lambda",
-        type=int,
-        default=50,
-        help="number of lambda values on the frontier",
-    )
-    args = ap.parse_args()
-
     main(
-        args.train_csv,
-        args.test_csv,
-        alpha=args.alpha,
-        lam=args.lam,
-        S=args.S,
-        c=args.c,
-        W0=args.W0,
-        w0=(
-            None
-            if args.w0 is None
-            else np.array([float(v) for v in args.w0.split(",")])
-        ),
-        K_max=args.Kmax,
-        covariance_type=args.cov,
-        seed=args.seed,
-        n_lambda=args.n_lambda,
+        DATA_DIR / "R_train.csv",
+        DATA_DIR / "R_test.csv",
+        alpha=0.95,
+        lam=0.5,
+        S=2000,
+        c=0.001,
+        W0=1.0,
     )
