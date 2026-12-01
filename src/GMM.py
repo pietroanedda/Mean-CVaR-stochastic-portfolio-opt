@@ -1,3 +1,9 @@
+"""
+Scenario generation (Section 3): Gaussian mixture fitted on R_train by EM,
+number of components chosen by BIC, then used as a generative model.
+"""
+
+import numpy as np
 from sklearn.mixture import GaussianMixture
 
 
