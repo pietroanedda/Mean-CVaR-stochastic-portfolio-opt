@@ -27,9 +27,9 @@ import numpy as np
 import pandas as pd
 
 import frontier
-import optimization
-import risk_measures
-import scenarios
+import optim
+import measures
+import GMM
 
 
 def main(
@@ -82,8 +82,8 @@ def main(
         )
 
     # --- Scenario generation (Section 3) --------------------------------------
-    gmm, bic = scenarios.fit_gmm(R_train, K_max, covariance_type, seed=seed)
-    R_tilde = scenarios.sample_scenarios(gmm, S, seed)
+    gmm, bic = GMM.fit_gmm(R_train, K_max, covariance_type, seed=seed)
+    R_tilde = GMM.sample_scenarios(gmm, S, seed)
     n_bad = int((R_tilde <= -1).any(axis=1).sum())
     if n_bad:
         warnings.warn(
@@ -93,13 +93,13 @@ def main(
     mu_hat = R_tilde.mean(axis=0)
 
     # --- Recourse, expected value and wait-and-see problems (Section 4) -------
-    rp = optimization.solve_recourse(R_tilde, c, W0, w0, alpha, lam)
-    solve_single = optimization._make_single_scenario_solver(c, W0, w0)
+    rp = optim.solve_recourse(R_tilde, c, W0, w0, alpha, lam)
+    solve_single = optim.make_single_scenario_solver(c, W0, w0)
     ev = solve_single(mu_hat)
     z_ws = float(np.mean([solve_single(r).z for r in R_tilde]))
 
     # --- Evaluation metrics (Section 5) ---------------------------------------
-    eev, _ = optimization.solve_eev(ev.w, ev.u, R_tilde, c, alpha, lam)
+    eev, _ = optim.solve_eev(ev.w, ev.u, R_tilde, c, alpha, lam)
     vss = eev - rp.z
     evpi = rp.z - z_ws
     tol = 1e-6 * max(1.0, abs(W0))
@@ -115,12 +115,8 @@ def main(
     )
     in_sample = pd.DataFrame(
         {
-            "RP": risk_measures.portfolio_metrics(
-                rp.w, rp.u, R_tilde, c, alpha, lam, W0=W0
-            ),
-            "EV": risk_measures.portfolio_metrics(
-                ev.w, ev.u, R_tilde, c, alpha, lam, W0=W0
-            ),
+            "RP": measures.portfolio_metrics(rp.w, rp.u, R_tilde, c, alpha, lam, W0=W0),
+            "EV": measures.portfolio_metrics(ev.w, ev.u, R_tilde, c, alpha, lam, W0=W0),
         }
     ).T[cols]
     in_sample.insert(0, "z*", [rp.z, ev.z])  # optimal value of each problem
@@ -138,17 +134,19 @@ def main(
     # --- 2. Out-of-sample metrics on R_test ------------------------------------
     out_of_sample = pd.DataFrame(
         {
-            "RP": risk_measures.out_of_sample_metrics(
+            "RP": measures.out_of_sample_metrics(
                 rp.w, rp.u, R_test, c, alpha, lam, W0=W0
             )[0],
-            "EV": risk_measures.out_of_sample_metrics(
+            "EV": measures.out_of_sample_metrics(
                 ev.w, ev.u, R_test, c, alpha, lam, W0=W0
             )[0],
         }
     ).T[cols]
 
-    # --- 3. Efficient frontier, saved next to the Python files -----------------
-    frontier_path = Path(__file__).resolve().parent / "efficient_frontier.png"
+    # --- 3. Efficient frontier, saved in results/ -----------------
+    frontier_path = (
+        Path(__file__).resolve().parent.parent / "results" / "efficient_frontier.png"
+    )
     fig, _, frontier_table = frontier.plot_efficient_frontier(
         R_tilde, c, W0, w0, alpha, n_lambda=n_lambda, path=frontier_path
     )
