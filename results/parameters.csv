@@ -1,0 +1,11 @@
+,value
+alpha,0.95
+lambda,0.5
+S,2000
+c,0.001
+W0,1.0
+"K (GMM, by BIC)",4
+covariance_type,full
+seed,0
+T_train,2010
+T_test,503
