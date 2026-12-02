@@ -1,0 +1,426 @@
+\documentclass[12pt]{article}
+\usepackage{graphicx, amsfonts, amsmath, amssymb, amsthm, mathtools, float, array, tcolorbox, emptypage, fancyhdr, tikz, pgfplots, bbm, bm, minted, multirow, algorithm, algpseudocode, hyperref} % Required for inserting images
+
+\usepackage[utf8]{inputenc}
+\usepackage[a4 paper, top=3.3cm, bottom=4.1cm, left=2.5cm, right=2.5cm]{geometry}
+
+\usepackage[table]{xcolor}
+\usepackage{collcell}
+
+\usepackage{booktabs}
+
+\usetikzlibrary{angles, quotes, calc, positioning, arrows.meta}
+\pgfplotsset{compat=1.18}
+
+\setlength{\tabcolsep}{13pt}
+%\renewcommand{\arraystretch}{1.8}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{corollary}{Corollary}[section]
+\newtheorem{prop}{Proposition}[section]
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{remark}{Remark}[section]
+\newtheorem{example}{Example}[section]
+\newtheorem{exercise}{Exercise}[section]
+
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator*{\var}{Var}
+\DeclareMathOperator*{\cov}{Cov}
+\DeclareMathOperator*{\corr}{Corr}
+\DeclareMathOperator*{\mse}{MSE}
+\DeclareMathOperator*{\eff}{eff}
+\DeclareMathOperator*{\Exp}{Exp}
+\DeclareMathOperator*{\logit}{Logit}
+\DeclareMathOperator*{\sst}{SST}
+\DeclareMathOperator*{\sse}{SSE}
+\DeclareMathOperator*{\ssr}{SSR}
+\DeclareMathOperator*{\confint}{IC}
+\DeclareMathOperator*{\median}{Me}
+\DeclareMathOperator*{\wn}{WN}
+\DeclareMathOperator*{\real}{Re}
+\DeclareMathOperator*{\imaginary}{Im}
+\DeclareMathOperator*{\trace}{tr}
+\DeclareMathOperator*{\rank}{rk}
+\DeclareMathOperator*{\diag}{diag}
+
+% Toglie un eventuale \% finale per poter fare il confronto
+\def\soloNumero#1\%#2\fineNumero{#1}
+
+\newcommand{\segno}[1]{%
+  \if\relax\detokenize{#1}\relax
+    % cella vuota: niente colore
+  \else
+    \ifdim \soloNumero#1\%\fineNumero pt>0pt \cellcolor{green!25}%
+    \else\ifdim \soloNumero#1\%\fineNumero pt<0pt \cellcolor{red!35}%
+    \fi\fi
+    $#1$%
+  \fi}
+
+\newcolumntype{N}{>{\collectcell\segno}c<{\endcollectcell}}
+
+
+\newcommand{\heatmax}{5.18}
+% 8 scaglioni: heat0 = valori più bassi (verde), heat7 = più alti (rosso)
+\definecolor{heat0}{HTML}{63BE7B}
+\definecolor{heat1}{HTML}{98CE7F}
+\definecolor{heat2}{HTML}{CCDD82}
+\definecolor{heat3}{HTML}{FFEB84}
+\definecolor{heat4}{HTML}{FDCD7E}
+\definecolor{heat5}{HTML}{FBAF78}
+\definecolor{heat6}{HTML}{F99071}
+\definecolor{heat7}{HTML}{F8696B}
+
+% Sceglie lo scaglione (0-7) in base al valore e colora la cella
+\newcommand{\heat}[1]{%
+  \if\relax\detokenize{#1}\relax
+    % cella vuota: niente colore
+  \else
+    \expanded{\noexpand\cellcolor{heat\fpeval{max(0, min(7,
+      trunc(8 * (\soloNumero#1\%\fineNumero) / \heatmax)))}}}%
+    $#1$%
+  \fi}
+
+% Nuovo tipo di colonna "H"
+\newcolumntype{H}{>{\collectcell\heat}c<{\endcollectcell}}
+% 
+
+
+
+
+
+\title{Portfolio optimization with stochastic programming}
+\author{Pietro Anedda}
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\section{Introduction}
+The project involves the formulation of a Mean-CVaR portfolio optimization
+problem, cast as a two-stage stochastic program. Given a net loss function,
+the aim is to jointly minimize its expectation and its conditional value at
+risk (CVaR).
+
+This approach differs from the classic mean-variance model of Markowitz in
+two respects. The first is the risk measure: the variance penalizes
+deviations above and below the mean symmetrically and does not single out
+large losses, whereas the CVaR measures the expected loss in the worst fraction of cases and is a coherent risk measure. The second is
+the information used: mean-variance optimization depends on the return
+distribution only through its first two moments, while the scenario-based formulation adopted here uses the whole
+(simulated) joint distribution of returns. If the returns are not jointly Gaussian (and therefore their distribution is not uniquely determined by the first two moments), the scenario approach is then worthwile.
+
+
+
+% Both models are single-period. The two-stage formulation does not introduce
+% an actual rebalancing decision: it is a reformulation that makes the CVaR
+% term linear, so that the whole problem can be
+% solved as a linear program. Finally, the natural ``single average scenario''
+% benchmark is not the Markowitz model but the expected value (EV) problem, in which returns are replaced by their mean; as shown there, it
+% reduces to maximizing the expected net return.
+
+\section{Formulation of the problem}
+
+
+First of all, let's define the input parameters and the relevant variables:
+\begin{itemize}
+    \item $W_0$ is the invested budget.
+    \item $\bm{w}$ is the vector of monetary amounts invested in the assets; initially one has a portfolio with $\bm{w}^0$ such that $\mathbf{1}^\top\bm{w}^0=W_0$. If $W_0=1$, $\bm{w}$ is the vector of weights.
+    \item $\bm{u}=|\bm{w}-\bm{w}^0|$ is the vector of exchanges (purchases and sales) in monetary terms.
+    \item $\bm{c}$ is the vector of proportional transaction costs (we assume for simplicity that they are equal for purchases and sales) known a priori.
+\end{itemize}
+Then, the optimization problem is the following:
+\begin{equation}\label{eq: bi-objective optimization}
+\min_{(\bm{w},\bm{u})\in\mathcal{F}}\Big(\mathbb{E}_\nu(L(\bm{w},\bm{u},\bm{\xi})),\ \text{CVaR}_\alpha(L(\bm{w},\bm{u},\bm{\xi}))\Big)
+\end{equation}
+\[\mathcal{F}=\{(\bm{w},\bm{u})\in\mathbb{R}^n\times\mathbb{R}^n:\,\mathbf{1}^\top\bm{w}+\bm{c}^\top\bm{u}=W_0,\ \bm{w}\geq0,\ \bm{u}\geq\bm{w}-\bm{w}^0,\  \bm{u}\geq\bm{w}^0-\bm{w}\}\]
+where $\alpha\in(0,1)$ is the tail probability and $\bm{\xi}$ is a random variable with probability law $\nu$, while $L(\bm{w},\bm{u},\bm{\xi})=W_0-(\mathbf{1}+\bm{r}(\bm{\xi}))^\top\bm{w}$ is the loss function, with $\bm{r}(\bm{\xi})$ the vector of realized simple returns under the scenario $\bm{\xi}$. On the feasible set $\mathcal{F}$ this coincides with
+\[L(\bm{w},\bm{u},\bm{\xi})=\bm{c}^\top\bm{u}-\bm{r}(\bm{\xi})^\top\bm{w}\]
+which is an affine map of $\bm{w}$ and $\bm{u}$ for a given $\bm{\xi}$. Moreover, note that expectation preserves convexity, and the feasible set $\mathcal{F}$ is convex. If one forces the constraint on $\bm{u}$ to be active, then the feasible set is not convex anymore, but here the constraint $\bm{u}\geq|\bm{w}-\bm{w}^0|$ is the epigraph of a convex function, thus a convex set.
+% A questo punto, possiamo definire una soglia $\eta\in\mathbb{R}$, e possiamo raggruppare tutte le variabili che non dipendono da $\bm{\xi}$ nel vettore 
+% \[\bm{x}=\begin{pmatrix}
+%     \bm{w}\\\bm{u}\\\eta
+% \end{pmatrix}\]
+% che chiameremo decisione \textit{first stage}.
+
+\subsection{Convexity of CVaR}
+Here we give a sketch of the proof that the CVaR is convex, and therefore the whole bi-objective optimization problem is convex. To do so, let us consider the function
+\begin{equation}\label{eq: rockafellar}
+F(\bm{w},\bm{u},\eta)=\eta+\frac{1}{1-\alpha}\mathbb{E}_\nu[(L(\bm{w},\bm{u},\bm{\xi})-\eta)_+]
+\end{equation}
+It can be proven that $\operatorname{CVaR}_\alpha(L(\bm{w},\bm{u},\bm{\xi}))=\min_\eta F(\bm{w},\bm{u},\eta)$. Now, for given $\bm{\xi}$ the map $L(\bm{w},\bm{u})-\eta$ is affine, and the map $t\mapsto\max\{0,t\}$ is convex as a pointwise maximum of convex functions. Next, a composition of a convex function with an affine function preserves convexity, and so does expectation, therefore $F$ is convex.
+
+It remains to prove that minimizing over $\eta$ preserves convexity. Let $\psi(\bm{z})=\min_\eta F(\bm{z},\eta)$, where $\bm{z}=(\bm{w},\bm{u})$, and let $\eta_1$ and $\eta_2$ be the minimizers for the points $\bm{z}_1$ and $\bm{z}_2$ and let $\theta\in[0,1]$. Then
+\[\psi(\theta\bm{z}_1+(1-\theta)\bm{z}_2)\leq F(\theta\bm{z}_1+(1-\theta)\bm{z}_2,\theta\eta_1+(1-\theta)\eta_2)\leq \theta\psi(\bm{z}_1)+(1-\theta)\psi(\bm{z}_2)\]
+where the last inequality is due to $F$ being convex.\qed
+
+Therefore, since both objectives and the feasible set $\mathcal{F}$ are convex, we conclude that the bi-objective optimization problem (\ref{eq: bi-objective optimization}) is convex overall.
+
+\subsection{Weighted-sum scalarization}
+Now, we scalarize the bi-objective optimization problem by a convex combination with $\lambda\in(0,1)$ so that any minimizer is Pareto optimal.
+\begin{align*}
+    &\quad\,\min_{(\bm{w},\bm{u})\in\mathcal{F}} \bigg[(1-\lambda)\mathbb{E}_\nu[L(\bm{w},\bm{u},\bm{\xi})] + \lambda\text{CVaR}_\alpha[L(\bm{w},\bm{u},\bm{\xi})]\bigg]\\ 
+    &= \min_{(\bm{w},\bm{u})\in\mathcal{F}}\bigg[(1-\lambda)\mathbb{E}_\nu(\bm{c}^\top\bm{u}-\bm{r}(\bm{\xi})^\top\bm{w})+\lambda\min_{\eta\in\mathbb{R}}\Big(\eta+\frac{1}{1-\alpha}\mathbb{E}_\nu[(L(\bm{w},\bm{u},\bm{\xi})-\eta)_+]\Big)\bigg]\\
+    &= \min_{(\bm{w},\bm{u})\in\mathcal{F},\eta\in\mathbb{R}}\bigg[(1-\lambda)(\bm{c}^\top\bm{u}-\bm{\mu}^\top\bm{w})+\lambda\eta+\mathbb{E}_\nu\Big(\frac{\lambda}{1-\alpha} (L(\bm{w},\bm{u},\bm{\xi})-\eta)_+\Big)\bigg]
+\end{align*}
+where $\bm{\mu}=\mathbb{E}_\nu(\bm{r}(\bm{\xi}))$. The second equality holds because $\lambda>0$ and $\mathbb{E}_\nu[L(\bm{w},\bm{u},\bm{\xi})]$ does not depend on $\eta$, so we can join the two minimizations. Moreover, since $\lambda>0$ we can define $\eta^*\in\argmin_\eta F(\bm{w}^*,\bm{u}^*,\eta)$ as a VaR of the optimal portfolio. 
+
+
+\subsection{Two-stage stochastic linear program}
+The above scalarization of the original Mean-CVaR optimization problem can be formulated as a two-stage stochastic linear program, where the first stage is 
+\[\min_{\bm{x}\in\mathcal{X}}\Big\{\tilde{\bm{c}}^\top\bm{x}+\mathbb{E}_\nu[Q(\bm{x},\bm{\xi})]\Big\}\]
+where $Q(\bm{x},\bm{\xi})$ is obtained by solving the second stage
+\[Q(\bm{x},\bm{\xi})=\min_y q(y(\bm{\xi}))\qquad\text{s.t.}\qquad y(\bm{\xi})\geq\bm{c}^\top\bm{u}-\bm{r}(\bm{\xi})^\top\bm{w}-\eta,\quad y(\bm{\xi})\geq0\]
+and where we defined
+\[\tilde{\bm{c}}=\begin{pmatrix}
+    -(1-\lambda)\bm{\mu}\\ (1-\lambda)\bm{c}\\\lambda
+\end{pmatrix}\qquad \bm{x}=\begin{pmatrix}
+    \bm{w}\\\bm{u}\\\eta
+\end{pmatrix}\qquad q(y(\bm{\xi}))=\frac{\lambda}{1-\alpha}y(\bm{\xi})\]
+and the feasible set for the first stage is $\mathcal{X}=\mathcal{F}\times \mathbb{R}$.
+Here, $\bm{x}$ does not depend on $\bm{\xi}$, and it will be called \textit{first stage decision}, whereas $y$ depends on $\bm{\xi}$ through the constraints on it, and it will be called \textit{recourse decision}. It is important that $\bm{x}$ is deterministic, otherwise one could take the decision $\bm{x}$ knowing the future.\\
+
+Now, suppose there exists a Borel set $B$ such that $\nu(B)=1$ with $|B|=S<+\infty$. Then $\bm{\xi}$ can take at most $S$ values, which we call scenarios, namely, $B=\{\bm{\xi}^1,...,\bm{\xi}^S\}$. Let $p_s = \nu(\{\bm{\xi}^s\})$. If these probabilities are known, then the optimization problem can be formulated as the so-called \textit{deterministic equivalent} 
+\begin{equation}\label{eq: deterministic equivalent}
+    \min_{\bm{x}\in\mathcal{X},y}\Big\{\tilde{\bm{c}}^\top\bm{x}+\sum_{s=1}^S p_s q(y(\bm{\xi}^s))\Big\}
+\end{equation}
+\[\text{s.t.}\quad y(\bm{\xi}^s)\geq \bm{c}^\top\bm{u}-\bm{r}(\bm{\xi}^s)^\top\bm{w}-\eta\qquad y(\bm{\xi}^s)\geq0\qquad s=1,...,S\]
+In this case, the objective is linear and so are the constraints, so the deterministic equivalent is just a linear program.
+
+
+\section{Scenario generation}
+To obtain scenarios, one could rely on a Gaussian mixture model (GMM) estimated on historical data of returns. A GMM with $K$ components models the joint density of the returns as
+\begin{equation}\label{eq: GMM}
+    g(\bm{r})=\sum_{k=1}^K \pi_k\varphi_{\bm{\mu}_k,\Sigma_k}(\bm{\bm{r}})
+\end{equation}
+where $\varphi$ is the density of a normal distribution, while $\pi_k\geq0$ and $\sum_{k=1}^K\pi_k=1$. Such a model is generally estimated by maximum likelihood using the EM algorithm, while $K$ is chosen by minimizing an information criterion such as BIC.
+
+One could then estimate the mixture and use it as a generative model. Indeed, to generate the $S$ scenarios, we can simulate $S$ samples from $g(\bm{r})$ and utilize the \textit{sample average approximation} to estimate $\mathbb{E}_\nu[q(y(\bm{\xi}))]$. Thus, the problem becomes
+\[\min_{\bm{x}\in\mathcal{X},y}\Big\{\tilde{\bm{c}}^\top\bm{x}+\frac{1}{S}\sum_{s=1}^S q(y(\bm{\xi}^s))\Big\}\]
+with the same recourse constraints as in (\ref{eq: deterministic equivalent}). %Sampling randomly from $g(\bm{r})$, one obtains an unbiased and consistent (from the law of large numbers) estimate of $\mathbb{E}_\nu[q(y(\bm{\xi}))]$.
+
+
+
+
+\section{Procedure}
+Before solving the deterministic equivalent of the stochastic program, it is necessary to generate the scenarios. To do so, let's consider the $T\times n$ matrix $P$, which contains the prices of the considered assets. Starting from it, one derives the matrix $R$ of returns, computed as the relative difference of consecutive rows of $P$, which has one fewer observation. Now, we can divide the dataset into two, a training set $R_{\text{train}}$ and a test set $R_{\text{test}}$.
+
+Then, with matrix $R_{\text{train}}$ we estimate the GMM, obtaining estimated parameters $\{\hat{\pi}_k,\hat{\bm{\mu}}_k,\hat{\Sigma}_k\}_{k=1}^K$. The estimated mixture is then used as a generative model from which to sample $S$ possible scenarios, obtaining therefore a new matrix $\tilde{R}$ of dimension $S\times n$. Each row of this matrix represents a scenario, namely, a vector of realized returns. Starting from $\tilde{R}$ the optimization problems are solved, but first of all the new matrix is used to compute $\bm{\mu}=\mathbb{E}_\nu(\bm{r}(\bm{\xi}))$. In particular, this parameter is estimated by the sample mean
+\[\hat{\bm{\mu}}=\frac{1}{S}\sum_{s=1}^S \bm{r}^s\]
+Next, we can finally solve the following problems:
+\begin{itemize}
+    \item \textbf{Recourse problem}: it is the stochastic program previously defined. One solves the deterministic equivalent, obtaining a portfolio $\bm{w}_{\text{RP}}^*$, exchanges $\bm{u}_{\text{RP}}^*$, threshold $\eta_{\text{RP}}^*$ and objective optimum $z_{\text{RP}}^*$
+    \item \textbf{Expected value problem}: it is the problem that gets reduced to a single average scenario, namely, by replacing $\bm{r}(\bm{\xi})$ with $\hat{\bm{\mu}}$ inside the formula for $y(\bm{\xi})$, thus obtaining
+    \[\min_{\bm{x}\in\mathcal{X},y}\Big\{(1-\lambda)(\bm{c}^\top\bm{u}-\hat{\bm{\mu}}^\top\bm{w})+\lambda\eta + \frac{\lambda}{1-\alpha}y\Big\}\]
+    with the same constraints as the recourse problem. But $y=\max\{0,L(\bm{w},\bm{u})-\eta\}$ and for each pair $(\bm{w},\bm{u})$, minimizing for $y$ and $\eta$ returns $y^*=0$ and $\eta^*=L(\bm{w},\bm{u})$, therefore the problem is equivalent to
+    \[\min_{\bm{w},\bm{u}}\big\{\bm{c}^\top\bm{u}-\hat{\bm{\mu}}^\top\bm{w}\big\}\]
+    \[\text{s.t.}\qquad \bm{u}\geq\bm{w}-\bm{w}^0\qquad \bm{u}\geq\bm{w}^0-\bm{w}\qquad\bm{w}\geq0\qquad \mathbf{1}^\top\bm{w}+\bm{c}^\top\bm{u}=W_0\]
+    so it is essentially a maximum net return portfolio optimization with a budget constraint. The solution returns optimal invested amounts $\bar{\bm{w}}_{\text{EV}}$ and optimal exchanges $\bar{\bm{u}}_{\text{EV}}$, with optimal objective value $z_{\text{EV}}^*$.
+
+    \item \textbf{Wait-and-See problem}: instead of a simple program with a deterministic solution, one solves $S$ different programs, one for each simulated scenario, and obtain $S$ solutions, which are to be interpreted as realizations of a stochastic solution. 
+    
+    Each problem, analogously to the expected value problem, has just one scenario with a deterministic loss, which leads to $y^*=0$ and $\eta=L(\bm{w},\bm{u})$, so each problem can be written as
+    \[z_s^*=\min_{\bm{w}_s,\bm{u}_s\in\mathcal{F}}\big\{\bm{c}^\top\bm{u}_s-\bm{r}^{s\top}\bm{w}_s\big\}\]
+    Then, the expected value of the optimal objective $\mathbb{E}_\nu(z^*(\bm{\xi}))$ is estimated as
+    \[z_{\text{WS}}^*=\frac{1}{S}\sum_{s=1}^Sz_s^*\]
+\end{itemize}
+Note that each problem is a linear program, and therefore can be solved easily by the function \verb|linprog| of \verb|scipy.optimize|.
+
+% Note that the expected value problem and the wait-and-see problem have exactly the same form, namely, the same objective (differing only in $\hat{\bm{\mu}}$ vs $\bm{r}^s$), and the same feasible set $\mathcal{F}$. Now, given the mild assumptions $c_i\in[0,1)$ and $1+r_i>0\ \forall i$, one can prove that the optimal solution is given by finding the only asset to purchase
+% \[i^*=\argmax_i\frac{1+r_i}{1+c_i}\qquad R^*=\frac{1+r_{i^*}}{1+c_{i^*}}\]
+% and sell every asset $j$ such that $(1+r_j)/(1+c_j)<R^*$, keep the others untouched and reinvest the net proceeds in $i^*$:
+% \[b_{i^*}=\frac{1}{1+c_{i^*}}\sum_{j\in\mathcal{S}}(1-c_j)w_j^0\qquad w_{i^*}=w_{i^*}^0+b_{i^*}\]
+% where $\mathcal{S}=\big\{j:\frac{1+r_j}{1-c_j}<R^*\big\}$. Intuitively, an asset $j$ with $r_j<r_{i^*}$ is not sold if the earning achievable by relocating the capital in $i^*$ does not compensate the double cost of selling $(1-c_j)$ and of purchasing $(1+c_{i^*})$, namely, as long as $1+r_{i^*}\leq\frac{1+c_{i^*}}{1-c_j}(1+r_j)$.
+
+
+\subsection{Evaluation metrics}\label{sec: metrics}
+The first thing to do is evaluating the difference between the recourse problem and the expected value problem. This is done by solving the latter, saving the optimal decisions $\bar{\bm{w}}_{\text{EV}}$ and $\bar{\bm{u}}_{\text{EV}}$ and plugging them into the recourse problem, namely, one needs to solve the problem
+\[\text{EEV}=(1-\lambda)(\bm{c}^\top\bar{\bm{u}}_{\text{EV}}-\hat{\bm{\mu}}^\top\bar{\bm{w}}_{\text{EV}})+\min_{\eta\in\mathbb{R},y_s}\bigg\{\lambda\eta+\frac{\lambda}{S(1-\alpha)}\sum_{s=1}^S y_s\bigg\}\qquad\]
+\[\text{s.t.}\quad y_s\geq \bm{c}^\top\bar{\bm{u}}_{\text{EV}}-\bm{r}^{s\top}\bar{\bm{w}}_{\text{EV}}-\eta\qquad y_s\geq0\]
+In practice, the net losses are already determined, so this is done in order to compute the empirical CVaR. Next, one can finally compare the expected value problem (which did not consider the tail risk) to the recourse problem, through the \textit{value of the stochastic solution}:
+\[\text{VSS}=\text{EEV}-z_{\text{RP}}^*\]
+To compare instead the recourse problem with the wait-and-see problem, one compares the optimal objective values, through the \textit{expected value of perfect information}:
+\[\text{EVPI}=z_{\text{RP}}^*-z_{\text{WS}}^*\]
+
+% Finally, in the expected value problem and in the wait-and-see problem, we can also derive a closed-form expression for the CVaR as the exact minimization of (\ref{eq: rockafellar}) in its deterministic equivalent. Indeed, we have to minimize the function
+% \[\psi(\eta)=\eta+\frac{1}{(1-\alpha)S}\sum_{s=1}^S\max\{0,L_s-\eta\}\]
+%  Then we sort the $S$ losses in a non-decreasing way $L_{(1)}\leq L_{(2)}\leq\dots\leq L_{(S)}$. Since the function $\psi(\eta)$ is convex and piecewise linear, we need to find the smallest integer $m\in\{1,...,S\}$ such that the slope of $\psi$ is not negative anymore and becomes $\geq0$, namely, such that the slope on the right to $L_{(m)}$ is non-negative. By computing the derivatives, we obtain that the smallest integer we are looking for is $k=\lceil \alpha S\rceil$, thus obtaining a minimum at $\eta^*=L_{(k)}$. Here, the CVaR is given by
+% \begin{align*}
+%     \operatorname{CVaR}_\alpha(L)=\psi(L_{(k)}) &= L_{(k)}+\frac{1}{(1-\alpha)S}\sum_{j=k+1}^S(L_{(j)}-L_{(k)})\\
+%     &= L_{(k)}-\frac{S-k}{(1-\alpha)S}L_{(k)}+\frac{1}{(1-\alpha)S}\sum_{j=k+1}^S L_{(j)}\\
+%     &= \frac{1}{(1-\alpha)S}\bigg[(k-\alpha S)L_{(k)}+\sum_{j=k+1}^S L_{(j)}\bigg]
+% \end{align*}
+
+
+
+
+
+
+\section{Results}
+I implemented the solution of the problems in a \href{https://github.com/pietroanedda/Mean-CVaR-stochastic-portfolio-opt/blob/main/data/preproc.py}{GitHub repository}, which contains the script to download the data, the scripts to generate the scenarios, to solve the problems and to compute the main metrics, and some CSV files containing the input data and the results.
+
+The application was performed on a set of 10 stocks of large capitalization companies of different sectors in the index S\&P 500, downloaded from the Python library \verb|yfinance|, which retrieves data from Yahoo Finance's API. In particular, the selected stocks in the experiment are: Apple, Microsoft, Amazon, JPMorgan, Johnson \& Johnson, Exxon, Procter \& Gamble, Coca-Cola, Caterpillar and NextEra Energy. However, one could arbitrarily choose the assets considered and the time window, by modifying the first rows of code in the file \verb|data/preproc.py|.
+
+The downloaded data are the daily prices (10 years, from 1st January 2016 to 1st January 2026) of the assets, adjusted in order to account for dividends and stock splits. After a simple pre-processing (missing values handling), the prices were converted to daily simple returns, and this dataset was in turn split into two: a training set (first 80\% of the observations), on which I estimated the Gaussian mixture model, and a test set (remaining 20\% of the observations), on which the portfolios were compared. 
+
+
+
+
+\subsection{Estimated mixture}
+A Gaussian mixture model like the one in (\ref{eq: GMM}) was estimated, with a full covariance matrix for each component. The number of components estimated by minimizing the BIC is 4, so we have four components. In the tables below are reported the estimated market conditions.
+
+
+\begin{table}[H]
+    \centering
+    
+    \caption{Average daily asset returns in the four market conditions}
+    \vspace{6pt}
+    \begin{tabular}{l N N N N}
+     & \multicolumn{1}{c}{Regime 1} & \multicolumn{1}{c}{Regime 2} & \multicolumn{1}{c}{Regime 3} & \multicolumn{1}{c}{Regime 4} \\
+    \hline 
+    AAPL &  0.27\% &  -0.16\%  &   0.36\%  & -0.09\%  \\
+    MSFT & 0.28\% &  -0.16\%   & 0.33\%  &  -0.17\%  \\
+AMZN & 0.28\%  &   -0.20\%   &   0.32\%  &  -0.26\%  \\
+JPM &  0.11\%  &  0.01\%  &  0.01\%  &   0.35\%   \\
+JNJ&  0.08\% &  0.02\%  & -0.08\% & -0.01\% \\
+XOM & 0.01\% &   0.20\%  &  -0.20\%  &  -0.02\%  \\
+PG  &   0.12\% & -0.01\%  & -0.05\%  & -0.05\%  \\
+KO  &  0.11\% &  0.01\%  & -0.03\%  &  -0.35\%  \\
+CAT &  0.12\%  &   0.11\%  & -0.001\%  &  0.05\%   \\
+NEE  & 0.15\% & -0.01\%  &   0.13\%  &  -0.50\%    \\
+\hline  
+    \end{tabular}
+    \label{tab:placeholder}
+\end{table}
+
+\begin{table}[H]
+    \centering
+    
+    \caption{Asset volatilities in the four market conditions}
+    \vspace{6pt}
+    \begin{tabular}{l H H H H}
+     & \multicolumn{1}{c}{Regime 1} & \multicolumn{1}{c}{Regime 2} & \multicolumn{1}{c}{Regime 3} & \multicolumn{1}{c}{Regime 4} \\
+    \hline 
+AAPL &   1.11\% &   1.81\% &    2.95\% &  3.89\%\\
+MSFT &  0.95\% &   1.76\% &    2.67\% &  4.04\%\\
+AMZN &   1.21\% &   2.06\%  &    3.95\% &  3.17\%\\
+JPM  &   0.91\% &   1.94\%  &    1.51\% &  5.18\%\\
+JNJ  &  0.67\% &   1.25\% &   1.00\% &  3.34\%\\
+XOM  &  0.98\% &   2.20\% &   1.94\%  &  4.34\%\\
+PG   &  0.69\% &   1.03\% &    1.60\% &  3.49\%\\
+KO   &  0.62\% &   1.13\% &    1.26\% &  3.53\%\\
+CAT  &   1.17\% &   2.23\% &    1.93\% &  4.55\%\\
+NEE  &  0.80\% &   1.55\% &    1.91\% &   4.39\%\\
+\hline  
+    \end{tabular}
+    \label{tab:placeholder}
+\end{table}
+
+As one can see, the first component of the model can be interpreted as a kind of steady state, since there are no large fluctuations and every asset performs well on average. The second and the third components share similar performances in terms of assets' average returns, but the second is a bit less volatile than the third on average. The fourth component, finally, can be interpreted as a crisis, since most assets have negative average returns and a high volatility. 
+
+The table below reports the weights $\hat{\pi}_k$ of the components. The first market condition is the most prevalent one, followed in order by the second, the third and the fourth. Therefore, the scenario ``Crisis" is the least likely, having a prior probability of 4.8\%. These weights are then used in the sampling from the mixture for the generation of the scenarios.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{l c}
+& Weights\\
+\hline
+Regime 1 & 51.61\% \\
+Regime 2 & 32.88\%\\
+Regime 3 & 10.72\%\\
+Regime 4 & 4.80\%\\
+\hline
+
+\end{tabular}
+\end{table}
+
+
+
+\subsection{In-sample analysis with simulated scenarios}
+Next, I used the Gaussian mixture as a generative model from which to sample the scenarios. I sampled $S=2000$ scenarios, and I chose parameters $\alpha=0.05$ (the tail probability), $\lambda=0.5$ so that the expected loss and the CVaR have the same weight in the scalarization, a transaction cost of 10 bps to be applied on the turnover, a budget $W_0=1$, so that the elements of $\bm{w}$ are the weights of the portfolio, and a starting portfolio $\bm{w}^0$ equally weighted, namely $w_i^0=1/n\ \forall i$. Each parameter can be arbitrarily chosen by modifying the input arguments of the function \verb|main()| in the file \verb|src/main.py|.
+
+Table \ref{tab: RP vs EV portfolios} reports the weights and the turnover, for each asset, for the recourse problem solution and for the expected value solution. As one can see, the turnover in the second solution is zero for each asset, and the weights are all equal, meaning that the expected value solution did not deviate from the portfolio $\bm{w}^0$. 
+
+
+\begin{table}[H]
+\centering
+\caption{Weights and turnover for the recourse portfolio and the expected value portfolio.}
+\vspace{5pt}
+\begin{tabular}{l c c c c c}
+&  $\bm{w}^0$    &    $\bm{w}_{\text{RP}}$  &     $\bm{u}_{\text{RP}}$ & $\bm{w}_{\text{EV}}$ & $\bm{u}_{\text{EV}}$\\
+\hline
+AAPL& 10\%& 0.034\%&  9.97\%&   10\% &    0\%\\
+MSFT& 10\%&           0\%&        10\%&   10\%&     0\%\\
+AMZN &10\% &  9.23\% &0.77\% &  10\% &    0\%\\
+JPM  &10\%  &         0\%  &      10\%  & 10\%  &   0\%\\
+JNJ  &10\%   & 36.06\%   &26.06\%   &10\%   &  0\%\\
+XOM  &10\%  &0.41\%  &9.59\%&   10\%    & 0\%\\
+PG   &10\%   &  25.38\%   & 15.38\% &  10\%     &0\%\\
+KO   &10\%    &     10\%    &      0\%  & 10\%  &   0\%\\
+CAT  &10\%   &8.80\%  &1.20\%   &10\%  &  0\%\\
+NEE  &10\%    &     10\%   &       0\%   &10\%    & 0\%\\
+\hline
+
+\end{tabular}
+\label{tab: RP vs EV portfolios}
+\end{table}
+
+\noindent Next, some performance metrics for the two portfolios are displayed in table \ref{tab: in-sample performance RP vs EV}. The recourse problem produced a portfolio with a lower expected return than the portfolio of the expected value problem, although the first performs better in terms of risk, having a lower volatility and CVaR. 
+
+\begin{table}[H]
+\centering
+\caption{Comparison between performance metrics for solutions RP vs EV. The objective is $z_{\text{RP}}$ for the RP and EEV for the EV problem.}
+\vspace{7pt}
+\begin{tabular}{l r r r r r}
+& Expected return & Volatility & VaR & CVaR & Objective \\
+\hline
+RP & -0.025\% & 0.91\% & 1.48\% & 2.21\% & 1.12\%\\
+EV & 0.061\% & 1.05\% & 1.61\% & 2.56\% & 1.25\%\\
+\hline
+\end{tabular}
+\label{tab: in-sample performance RP vs EV}
+\end{table}
+
+The optimal values of the objective functions for the three problems are $z_{\text{RP}}^*=0.011,\ z_{\text{EV}}^*=-0.00061$ and $z_{\text{WS}}^*=-0.017$, thus leading to metrics
+\[\operatorname{VSS}=\operatorname{EEV}-z_{\text{RP}}^*=0.0013\qquad \operatorname{EVPI}=z_{\text{RP}}^*-z_{\text{WS}}^*= 0.028\]
+
+These results serve as a sanity check. Indeed, a positive VSS means that taking into account the scenarios and solving the recourse program yields a lower optimal objective than the one from the expected value problem. Similarly, a positive EVPI means that knowing the future (the realizations of the scenarios) yields an even lower optimal objective, on average, than the recourse problem.
+
+Finally, in the figure below is displayed the efficient frontier, namely, the curve of the optimal expected net return and CVaR for every possible value of $\lambda$ (the curve in the figure is a discretization of the efficient frontier, with 50 values).
+
+\begin{figure}[H]
+\centering
+\includegraphics[scale=0.7]{efficient_frontier.png}
+\end{figure}
+The extremes of the efficient frontier exclude $\lambda\in\{0,1\}$, so that the optimal portfolios represented in the graph are obtained by optimizing jointly the expected net return and the CVaR. Note that the EV optimal portfolio is (virtually) on the top-right end of the curve, while on the bottom-left there should be a portfolio obtained by minimizing only the CVaR.
+
+
+\subsection{Out-of-sample analysis}
+On the test set, the same metrics of table \ref{tab: in-sample performance RP vs EV} are computed, and are reported in the table below. The metrics refer to the portfolios with weights computed before with the scenarios, and there is no rebalancing during the test period. 
+\begin{table}[H]
+  \centering
+  \begin{tabular}{lrrrrr}
+       & Expected return & Volatility & VaR & CVaR & Objective \\
+    \midrule
+    RP & $-0.017\%$      & 0.75\%    & 1.11\%   & 1.68\%    & 0.848\%   \\
+    EV & $0.083\%$      & 0.79\%    & 1.10\%   & 1.83\%    & 0.876\%   \\
+    \hline
+  \end{tabular}
+\end{table}
+As before, the average net return of the recourse problem portfolio is negative, in contrast to the equally weighted portfolio. The risk metrics are again in favour of the RP solution, even though this time the difference is smaller. The value at risk in the RP solution is even 0.01\% higher than for the competitor.
+
+\section{Conclusion}
+The portfolio produced by solving the recourse problem, compared to the one produced by solving the EV problem, has a lower average net return. The solution of the EV problem is an equally-weighted portfolio, which was also the initialized portfolio $\bm{w}^0$, and the reason for that might well be that the return differences of rebalancing are below the transaction costs. Therefore, a possible extension of this project could be to assume how (and if) the EV solution changes by choosing different transaction costs.
+
+Another point that can be seen as a limitation is the generative model for the scenarios. Indeed, among the best-known stylized facts of financial time series there are leptokurtosis (heavy tails), skewness and volatility clustering. While a Gaussian mixture model can address the first two, it does not address the third one, as it assumes independent observations. Thus, a second possible extension could be to estimate another generative model, for instance a Hidden Markov Model which takes into account a temporal dependence of the data.
+
+
+Overall, it has been confirmed that the solution of the two-stage stochastic program has a better objective optimum than the EV solution, meaning that considering all scenarios in the recourse problem yields a better risk/return profile than considering only an average scenario, which ultimately coincides with minimizing only the expected net loss. 
+
+
+
+\end{document}
